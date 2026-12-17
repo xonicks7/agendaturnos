@@ -1,0 +1,20 @@
+# ============================================================
+# AgendaTurnos - Entorno de desarrollo simulado con Docker Compose
+# Uso:  docker compose up -d --build   ->  http://localhost:8080
+# ============================================================
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: agendaturnos:local
+    container_name: agendaturnos-web
+    ports:
+      - "8080:80"                 # puerto local 8080 -> puerto 80 de Nginx
+    restart: unless-stopped       # se reinicia si el proceso cae
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/verificacion.html"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

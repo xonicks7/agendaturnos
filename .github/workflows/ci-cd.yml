@@ -1,0 +1,178 @@
+# =====================================================================
+# Pipeline CI/CD de AgendaTurnos (portal de horas médicas)
+# Flujo: build (imagen Docker) -> test (pruebas de contenido y rutas)
+#        -> deploy (despliegue simulado con Docker Compose, solo en main)
+# =====================================================================
+name: CI-CD AgendaTurnos
+
+# ---------------------------------------------------------------------
+# DISPARADORES
+# - push a main: ejecuta build + test + deploy.
+# - pull_request hacia main: ejecuta build + test (deploy se omite).
+# - workflow_dispatch: permite lanzarlo manualmente desde la pestaña Actions.
+# ---------------------------------------------------------------------
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+# Mínimo privilegio para el token automático de GitHub (solo lectura)
+permissions:
+  contents: read
+
+# Evita ejecuciones duplicadas de la misma rama: cancela la anterior
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: agendaturnos
+  IMAGE_TAG: ${{ github.sha }}   # cada imagen queda identificada por su commit
+
+jobs:
+  # -------------------------------------------------------------------
+  # JOB 1: BUILD
+  # Valida que existan los archivos obligatorios, valida compose.yaml
+  # y construye la imagen Docker. Si algo falla, test y deploy NO corren.
+  # -------------------------------------------------------------------
+  build:
+    name: Build - imagen Docker
+    runs-on: ubuntu-latest
+    steps:
+      # Descarga el código del repositorio en la máquina del runner
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      # Falla si falta algún archivo obligatorio del sitio o de la infraestructura
+      - name: Verificar archivos obligatorios
+        run: |
+          for f in Dockerfile compose.yaml nginx/default.conf site/index.html site/verificacion.html site/404.html; do
+            test -f "$f" && echo "OK: $f" || { echo "FALTA: $f"; exit 1; }
+          done
+
+      # Valida la sintaxis de compose.yaml (sale con error si es inválido)
+      - name: Validar compose.yaml
+        run: docker compose config --quiet && echo "compose.yaml válido"
+
+      # Construye la imagen etiquetada con el SHA del commit
+      - name: Construir imagen Docker
+        run: docker build -t $IMAGE_NAME:$IMAGE_TAG .
+
+      # Valida la configuración de Nginx dentro de la imagen recién construida
+      - name: Validar configuración de Nginx (nginx -t)
+        run: docker run --rm $IMAGE_NAME:$IMAGE_TAG nginx -t
+
+      # Exporta la imagen a un archivo para que el job test use exactamente la misma
+      - name: Exportar imagen
+        run: docker save $IMAGE_NAME:$IMAGE_TAG -o imagen.tar
+
+      - name: Subir imagen como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagen-agendaturnos
+          path: imagen.tar
+          retention-days: 1
+
+  # -------------------------------------------------------------------
+  # JOB 2: TEST
+  # needs: build -> solo corre si build terminó con éxito.
+  # Levanta un contenedor con la imagen construida y ejecuta los smoke
+  # tests (contenido, verificacion.html, recursos y ruta inexistente 404).
+  # Si alguna comprobación falla, el job falla y deploy NO se ejecuta.
+  # -------------------------------------------------------------------
+  test:
+    name: Test - contenido y verificacion.html
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      - name: Descargar imagen construida
+        uses: actions/download-artifact@v4
+        with:
+          name: imagen-agendaturnos
+
+      - name: Cargar imagen en Docker
+        run: docker load -i imagen.tar
+
+      # Inicia el contenedor de prueba publicando el puerto 8080
+      - name: Iniciar contenedor de prueba
+        run: docker run -d --name agendaturnos-test -p 8080:80 $IMAGE_NAME:$IMAGE_TAG
+
+      # Espera hasta 30 s a que la ruta de verificación responda
+      - name: Esperar disponibilidad
+        run: |
+          for i in $(seq 1 15); do
+            curl -sf http://localhost:8080/verificacion.html && exit 0
+            sleep 2
+          done
+          echo "El servicio no respondió a tiempo"; exit 1
+
+      # Pruebas de contenido y rutas (ver tests/smoke-test.sh)
+      - name: Ejecutar smoke tests
+        run: bash tests/smoke-test.sh http://localhost:8080
+
+      # Siempre muestra los logs del contenedor, incluso si una prueba falló
+      - name: Logs del contenedor de prueba
+        if: always()
+        run: docker logs agendaturnos-test
+
+      - name: Eliminar contenedor de prueba
+        if: always()
+        run: docker rm -f agendaturnos-test
+
+  # -------------------------------------------------------------------
+  # JOB 3: DEPLOY (simulado y controlado en entorno de desarrollo)
+  # needs: test -> depende de que las pruebas hayan pasado.
+  # if: solo en push a la rama main (en pull_request aparece como "skipped").
+  # Levanta el servicio con Docker Compose, comprueba estado y salud,
+  # consulta verificacion.html y finaliza limpiamente los contenedores.
+  # -------------------------------------------------------------------
+  deploy:
+    name: Deploy - simulado con Docker Compose
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    environment: desarrollo   # entorno simulado (aparece en la pestaña Deployments)
+    steps:
+      - name: Checkout del código
+        uses: actions/checkout@v4
+
+      # Construye y levanta el servicio en segundo plano
+      - name: docker compose up -d
+        run: docker compose up -d --build
+
+      # Espera a que el healthcheck marque el contenedor como "healthy"
+      - name: Esperar estado healthy
+        run: |
+          for i in $(seq 1 20); do
+            estado=$(docker inspect -f '{{.State.Health.Status}}' agendaturnos-web)
+            echo "Intento $i: $estado"
+            [ "$estado" = "healthy" ] && exit 0
+            sleep 3
+          done
+          echo "El contenedor no llegó a healthy"; exit 1
+
+      - name: docker compose ps
+        run: docker compose ps
+
+      # Verificación funcional del despliegue: debe responder 200 y "ESTADO: OK"
+      - name: Consultar verificacion.html
+        run: |
+          curl -s -i http://localhost:8080/verificacion.html
+          curl -s http://localhost:8080/verificacion.html | grep -q "ESTADO: OK"
+
+      # Evidencia de monitoreo del despliegue
+      - name: Logs y métricas del contenedor
+        if: always()
+        run: |
+          docker logs agendaturnos-web
+          docker stats --no-stream agendaturnos-web
+
+      # Finaliza el entorno simulado aunque un paso anterior haya fallado
+      - name: docker compose down (limpieza)
+        if: always()
+        run: docker compose down

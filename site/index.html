@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AgendaTurnos | Portal de horas médicas</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>AgendaTurnos</h1>
+    <p>Portal de información y solicitud de horas médicas · Red de centros de atención ambulatoria</p>
+  </header>
+
+  <main>
+    <section id="estado" class="card estado">
+      <h2>Estado general del servicio</h2>
+      <p><span class="dot ok"></span> Servicio operativo · versión <strong>1.0.0</strong></p>
+      <p class="nota">Ruta de verificación: <a href="verificacion.html">/verificacion.html</a></p>
+    </section>
+
+    <section id="especialidades" class="card">
+      <h2>Especialidades</h2>
+      <ul class="lista">
+        <li>Medicina general</li>
+        <li>Pediatría</li>
+        <li>Ginecología</li>
+        <li>Traumatología</li>
+        <li>Odontología</li>
+        <li>Kinesiología</li>
+      </ul>
+    </section>
+
+    <section id="horarios" class="card">
+      <h2>Horarios disponibles (simulados)</h2>
+      <label for="filtro">Filtrar por especialidad:</label>
+      <select id="filtro">
+        <option value="todas">Todas</option>
+      </select>
+      <table>
+        <thead><tr><th>Especialidad</th><th>Profesional</th><th>Día</th><th>Hora</th><th>Centro</th></tr></thead>
+        <tbody id="tabla-horarios"></tbody>
+      </table>
+    </section>
+
+    <section id="solicitud" class="card">
+      <h2>Solicitud de hora</h2>
+      <p class="nota">Formulario demostrativo: no envía ni almacena datos.</p>
+      <form id="form-solicitud" onsubmit="return false;">
+        <label>Nombre <input type="text" placeholder="Nombre y apellido" disabled></label>
+        <label>Especialidad
+          <select disabled><option>Seleccione…</option></select>
+        </label>
+        <label>Fecha preferida <input type="date" disabled></label>
+        <button type="submit" disabled>Solicitar hora (no disponible en demo)</button>
+      </form>
+    </section>
+  </main>
+
+  <footer>AgendaTurnos v1.0.0 · Entorno de desarrollo simulado · Tarea DevOps IACC</footer>
+  <script src="js/app.js"></script>
+</body>
+</html>
